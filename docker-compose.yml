@@ -1,0 +1,42 @@
+# echo "MASTER_KEY=$(openssl rand -base64 32)" > .env
+# docker compose up --build --scale kirim=2
+x-sampai: &sampai
+  build: .
+  image: sampai
+  restart: unless-stopped
+  depends_on:
+    db: { condition: service_healthy }
+
+x-env: &env
+  DATABASE_URL: postgres://sampai:sampai@db:5432/sampai?sslmode=disable
+  MASTER_KEY: ${MASTER_KEY:?isi MASTER_KEY di berkas .env}
+  PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+  # The built-in test receivers, as the other containers reach them.
+  SELF_ADDR: web:8080
+
+services:
+  web:
+    <<: *sampai
+    command: serve
+    environment: *env
+    ports: ['8080:8080']
+
+  kirim:
+    <<: *sampai
+    command: worker
+    environment: *env
+    healthcheck: { disable: true } # serves no HTTP
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: sampai, POSTGRES_PASSWORD: sampai, POSTGRES_DB: sampai }
+    volumes: ['data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'sampai']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  data:
