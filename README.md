@@ -2,6 +2,8 @@
 
 Layanan pengirim webhook. Aplikasimu cukup menyerahkan pesan satu kali. Sampai mengirimnya ke setiap server tujuan, mengulangnya selama tiga hari kalau gagal, dan mencatat semua percobaan.
 
+**Coba: https://sampai-nine.vercel.app** (pilih "Coba tanpa daftar")
+
 ![Ringkasan kiriman per tujuan](docs/ringkasan.webp)
 
 Backend ditulis dengan Go, dasbornya dengan Vue 3 dan TypeScript, antreannya di PostgreSQL. Hasil akhirnya satu berkas biner yang sudah memuat dasbor.
@@ -51,6 +53,7 @@ Awalnya hanya 300 kiriman per detik, karena setiap kiriman yang berhasil mengunc
 - Satu pesan bisa tiba lebih dari sekali. Penerima perlu mengenali `webhook-id` yang berulang.
 - Urutan tiba tidak dijamin.
 - Satu aplikasi dibatasi 100 pesan per detik. Batas ini dihitung di memori tiap proses, bukan bersama.
+- Demonya berjalan di container Vercel yang berhenti kalau lima menit tidak ada pengunjung. Kiriman yang menunggu dilanjutkan saat ada yang membuka lagi.
 - Belum ada email: alamat pendaftar tidak diverifikasi, kata sandi tidak bisa diatur ulang sendiri, dan tujuan yang mati hanya terlihat di dasbor.
 - Pesan dihapus setelah 14 hari (`KEEP_DAYS`).
 - `MASTER_KEY` belum bisa diganti tanpa membuat ulang rahasia semua tujuan.
