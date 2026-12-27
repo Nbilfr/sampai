@@ -60,8 +60,11 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
-	// Render sets RENDER_EXTERNAL_URL by itself.
-	u, err := url.Parse(strings.TrimRight(str("PUBLIC_URL", str("RENDER_EXTERNAL_URL", "http://localhost:"+c.Port)), "/"))
+	public := "http://localhost:" + c.Port
+	if host := os.Getenv("VERCEL_PROJECT_PRODUCTION_URL"); host != "" { // set by Vercel, without a scheme
+		public = "https://" + host
+	}
+	u, err := url.Parse(strings.TrimRight(str("PUBLIC_URL", public), "/"))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		errs = append(errs, errors.New("PUBLIC_URL must be an http or https address"))
 	}
@@ -81,7 +84,7 @@ func Load() (Config, error) {
 }
 
 // masterKey takes 32 bytes in base64. It also takes at least 16 random bytes in
-// hex, which is what Render's "Generate" button makes, and stretches them to 32.
+// hex, as many hosts generate them, and stretches those to 32.
 func masterKey(s string) ([]byte, error) {
 	if key, err := base64.StdEncoding.DecodeString(s); err == nil && len(key) == 32 {
 		return key, nil
