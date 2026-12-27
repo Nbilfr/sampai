@@ -58,6 +58,12 @@ Awalnya hanya 300 kiriman per detik, karena setiap kiriman yang berhasil mengunc
 - Pesan dihapus setelah 14 hari (`KEEP_DAYS`).
 - `MASTER_KEY` belum bisa diganti tanpa membuat ulang rahasia semua tujuan.
 
+## Pemantauan
+
+Situs demo mengirim jejak permintaannya ke [Telusur](https://telusur-ivory.vercel.app), dan siapa pun bisa melihatnya di sana. Isinya hanya metode, pola rute, status, durasi, dan nama kueri seperti `SELECT messages`. Alamat IP, isi pesan, alamat tujuan, dan id tidak ikut. Pengiriman webhook oleh pekerja tidak direkam. Kodenya di [`internal/trace`](internal/trace/trace.go).
+
+Salinan yang kamu jalankan sendiri tidak mengirim apa pun, kecuali `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` diisi alamat penerima OpenTelemetry yang menerima OTLP/JSON. Kuncinya di `OTEL_EXPORTER_OTLP_TRACES_HEADERS`.
+
 ## Pengaturan
 
 | Variabel | Bawaan | |

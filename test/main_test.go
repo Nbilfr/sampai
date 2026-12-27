@@ -96,7 +96,7 @@ var masterKey = bytes.Repeat([]byte{7}, 32)
 func openStore(t *testing.T, dsn string) *store.Store {
 	t.Helper()
 	box, _ := seal.New(masterKey)
-	st, err := store.Open(context.Background(), dsn, 20, box)
+	st, err := store.Open(context.Background(), dsn, 20, box, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func start(t *testing.T, change ...func(*config.Config)) *service {
 	for _, f := range change {
 		f(&cfg)
 	}
-	s := api.New(cfg, st, sender(), quiet)
+	s := api.New(cfg, st, sender(), quiet, nil)
 	h, err := s.Handler(web.Files())
 	if err != nil {
 		t.Fatal(err)

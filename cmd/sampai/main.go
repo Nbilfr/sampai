@@ -15,12 +15,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Nbilfr/sampai/internal/api"
 	"github.com/Nbilfr/sampai/internal/config"
 	"github.com/Nbilfr/sampai/internal/delivery"
 	"github.com/Nbilfr/sampai/internal/netguard"
 	"github.com/Nbilfr/sampai/internal/seal"
 	"github.com/Nbilfr/sampai/internal/store"
+	"github.com/Nbilfr/sampai/internal/trace"
 	"github.com/Nbilfr/sampai/web"
 )
 
@@ -38,6 +41,8 @@ const (
 	requestTimeout = 15 * time.Second
 	lease          = 45 * time.Second
 )
+
+var home = trace.Home{Site: "sampai-nine.vercel.app", Endpoint: "https://telusur-ivory.vercel.app/api/v1/traces"}
 
 func main() {
 	mode := "all"
@@ -77,7 +82,15 @@ func run(mode string) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(ctx, cfg.DatabaseURL, cfg.MaxConns, box)
+	tracer, err := trace.FromEnv("sampai", home, log)
+	if err != nil {
+		return err
+	}
+	var queries pgx.QueryTracer // must stay a nil interface when tracing is off
+	if tracer != nil {
+		queries = tracer
+	}
+	st, err := store.Open(ctx, cfg.DatabaseURL, cfg.MaxConns, box, queries)
 	if err != nil {
 		return err
 	}
@@ -103,7 +116,8 @@ func run(mode string) error {
 	}
 	var srv *http.Server
 	if mode != "worker" {
-		s := api.New(cfg, st, sender, log)
+		s := api.New(cfg, st, sender, log, tracer)
+		tasks.Go(func() { tracer.Run(ctx) })
 		onApp = s.Changed
 		h, err := s.Handler(web.Files())
 		if err != nil {
@@ -138,7 +152,7 @@ func run(mode string) error {
 			}
 		}()
 	}
-	log.Info("started", "mode", mode, "port", cfg.Port, "url", cfg.PublicURL.String())
+	log.Info("started", "mode", mode, "port", cfg.Port, "url", cfg.PublicURL.String(), "traces", tracer.String())
 	select {
 	case err = <-failed:
 		stop()

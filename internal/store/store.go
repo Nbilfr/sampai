@@ -42,7 +42,8 @@ type Store struct {
 	pending map[string]struct{} // apps to announce, nil when no timer runs
 }
 
-func Open(ctx context.Context, url string, maxConns int32, box *seal.Box) (*Store, error) {
+// Open connects to PostgreSQL. tracer may be nil.
+func Open(ctx context.Context, url string, maxConns int32, box *seal.Box, tracer pgx.QueryTracer) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("DATABASE_URL is not a valid PostgreSQL address")
@@ -50,6 +51,7 @@ func Open(ctx context.Context, url string, maxConns int32, box *seal.Box) (*Stor
 	if maxConns > 0 {
 		cfg.MaxConns = maxConns
 	}
+	cfg.ConnConfig.Tracer = tracer
 	cfg.ConnConfig.RuntimeParams["application_name"] = "sampai"
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

@@ -19,6 +19,7 @@ import (
 	"github.com/Nbilfr/sampai/internal/delivery"
 	"github.com/Nbilfr/sampai/internal/receiver"
 	"github.com/Nbilfr/sampai/internal/store"
+	"github.com/Nbilfr/sampai/internal/trace"
 )
 
 type Server struct {
@@ -28,13 +29,14 @@ type Server struct {
 	log     *slog.Logger
 	hub     *hub
 	closing chan struct{}
+	trace   *trace.Tracer
 
 	ingest, login, account, guest, verify *limiter
 }
 
-func New(cfg config.Config, st *store.Store, sender delivery.Sender, log *slog.Logger) *Server {
+func New(cfg config.Config, st *store.Store, sender delivery.Sender, log *slog.Logger, tracer *trace.Tracer) *Server {
 	return &Server{
-		cfg: cfg, store: st, sender: sender, log: log,
+		cfg: cfg, store: st, sender: sender, log: log, trace: tracer,
 		hub:     &hub{subs: map[string]map[chan struct{}]struct{}{}},
 		closing: make(chan struct{}),
 		ingest:  newLimiter(200, 2*time.Second),
@@ -285,7 +287,7 @@ func (s *Server) Handler(dashboard fs.FS) (http.Handler, error) {
 	csrf := http.NewCrossOriginProtection()
 	csrf.AddInsecureBypassPattern("/v1/")
 	csrf.AddInsecureBypassPattern("/uji/")
-	return s.outer(csrf.Handler(mux)), nil
+	return s.outer(csrf.Handler(s.trace.Wrap(mux))), nil
 }
 
 func (s *Server) outer(next http.Handler) http.Handler {
