@@ -59,8 +59,8 @@ Awalnya hanya 300 kiriman per detik, karena setiap kiriman yang berhasil mengunc
 
 | Variabel | Bawaan | |
 | --- | --- | --- |
-| `DATABASE_URL` | wajib | Alamat langsung, bukan lewat PgBouncer, karena memakai `LISTEN` |
-| `MASTER_KEY` | wajib | 32 byte acak dalam base64, bisa dibuat dengan `sampai key` |
+| `DATABASE_URL` | wajib | Alamat langsung, bukan lewat PgBouncer, karena memakai `LISTEN`. `DATABASE_URL_UNPOOLED` dari Neon didahulukan kalau ada |
+| `MASTER_KEY` | wajib | 32 byte acak dalam base64, bisa dibuat dengan `sampai key`. Kunci heksadesimal minimal 16 byte juga diterima |
 | `PUBLIC_URL` | `http://localhost:8080` | Alamat yang dilihat orang luar |
 | `TRUSTED_PROXIES` | 0 | Jumlah proksi di depan layanan |
 | `SLOTS`, `MAX_CONNS` | 64, 12 | Kiriman bersamaan dan koneksi basis data per proses |

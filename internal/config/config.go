@@ -2,7 +2,9 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -53,7 +55,8 @@ func Load() (Config, error) {
 
 	c.Port = str("PORT", "8080")
 	c.SelfAddr = str("SELF_ADDR", "127.0.0.1:"+c.Port)
-	c.DatabaseURL = str("DATABASE_URL", "")
+	// Neon hands out both; LISTEN needs the address without PgBouncer.
+	c.DatabaseURL = str("DATABASE_URL_UNPOOLED", str("DATABASE_URL", ""))
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
@@ -63,11 +66,9 @@ func Load() (Config, error) {
 		errs = append(errs, errors.New("PUBLIC_URL must be an http or https address"))
 	}
 	c.PublicURL = u
-	key, err := base64.StdEncoding.DecodeString(str("MASTER_KEY", ""))
-	if err != nil || len(key) != 32 {
-		errs = append(errs, errors.New("MASTER_KEY must be 32 random bytes in base64; make one with: sampai key"))
+	if c.MasterKey, err = masterKey(str("MASTER_KEY", "")); err != nil {
+		errs = append(errs, err)
 	}
-	c.MasterKey = key
 	c.Slots = num("SLOTS", 64, 1, 2000)
 	c.MaxConns = int32(num("MAX_CONNS", 12, 4, 500))
 	c.TrustedProxies = num("TRUSTED_PROXIES", 0, 0, 10)
@@ -77,4 +78,17 @@ func Load() (Config, error) {
 	c.SignUp = flag("SIGN_UP", true)
 	c.AllowPrivate = flag("ALLOW_PRIVATE_TARGETS", false)
 	return c, errors.Join(errs...)
+}
+
+// masterKey takes 32 bytes in base64. It also takes at least 16 random bytes in
+// hex, which is what Render's "Generate" button makes, and stretches them to 32.
+func masterKey(s string) ([]byte, error) {
+	if key, err := base64.StdEncoding.DecodeString(s); err == nil && len(key) == 32 {
+		return key, nil
+	}
+	if raw, err := hex.DecodeString(s); err == nil && len(raw) >= 16 {
+		key := sha256.Sum256(raw)
+		return key[:], nil
+	}
+	return nil, errors.New("MASTER_KEY must be 32 random bytes in base64; make one with: sampai key")
 }
