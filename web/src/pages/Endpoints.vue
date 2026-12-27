@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, type Endpoint } from '../api'
-import { host, num } from '../format'
+import { num, where } from '../format'
 import { useLive } from '../live'
 import EndpointForm from '../parts/EndpointForm.vue'
 import EndpointState from '../parts/EndpointState.vue'
@@ -24,13 +24,13 @@ const { data, error } = useLive(() => get<Endpoint[]>(`/apps/${id}/endpoints`))
       <li v-for="e in data" :key="e.id">
         <RouterLink class="label" :to="`/a/${id}/tujuan/${e.id}`">
           <div class="name"><h2>{{ e.description }}</h2><EndpointState :e="e" /></div>
-          <div><span class="soft">Alamat</span><span class="wrap">{{ e.receiver ? 'Penerima uji bawaan' : host(e.url) }}</span></div>
+          <div><span class="soft">Alamat</span><span class="wrap">{{ e.receiver ? 'Penerima uji bawaan' : where(e) }}</span></div>
           <div><span class="soft">Jenis pesan</span><span class="wrap">{{ e.event_types.join(', ') || 'Semua' }}</span></div>
           <div class="num"><span class="soft">Antrean</span><span>{{ num(e.waiting) }} menunggu<template v-if="e.failed">, {{ num(e.failed) }} gagal</template></span></div>
         </RouterLink>
       </li>
     </ul>
-    <p v-else class="label empty">Belum ada tujuan. Tambahkan server yang mau menerima pesan dari aplikasi ini.</p>
+    <p v-else class="label empty">Belum ada tujuan. Tambahkan channel Discord, chat Telegram, atau server yang mau menerima pesan.</p>
   </template>
   <EndpointForm v-if="adding" :app="id" @close="adding = false" @saved="router.push(`/a/${id}/tujuan/${$event}`)" />
 </template>

@@ -27,8 +27,14 @@ const (
 	drainResponse = 64 << 10
 )
 
+const userAgent = "Sampai/1 (+https://github.com/Nbilfr/sampai)"
+
 // Sender makes single requests.
-type Sender struct{ Client *http.Client }
+type Sender struct {
+	Client *http.Client
+	// Where to reach the chat services, empty for the real ones.
+	DiscordAPI, TelegramAPI string
+}
 
 func request(ctx context.Context, url string, body []byte) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
@@ -36,7 +42,7 @@ func request(ctx context.Context, url string, body []byte) (*http.Request, error
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Sampai/1 (+https://github.com/Nbilfr/sampai)")
+	req.Header.Set("User-Agent", userAgent)
 	return req, nil
 }
 

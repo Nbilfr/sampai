@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { get, message, post, type Delivery, type Endpoint, type MessageDetail } from '../api'
-import { errors, fullTime, host, ms, span, statusText, time } from '../format'
+import { errors, fullTime, ms, span, statusText, time, where } from '../format'
 import { useLive, useNow } from '../live'
 import AttemptStrip from '../parts/AttemptStrip.vue'
 import Sticker from '../parts/Sticker.vue'
@@ -25,19 +25,21 @@ const strips = computed(() => {
   const at = (iso: string) => Math.max(0, (Date.parse(iso) - start) / 1000)
   return m.deliveries.map((d) => {
     const attempts = d.log.map((a) => ({ at: at(a.started_at), ok: a.ok }))
-    const planned = d.status === 'menunggu' ? upcoming(m.schedule, d.step, Math.max(at(d.next_at), d.open_until ? at(d.open_until) : 0)) : []
+    const planned = d.status === 'menunggu' ? upcoming(m.schedule, d.step, Math.max(at(d.next_at), d.open_until ? at(d.open_until) : 0, d.hold_until ? at(d.hold_until) : 0)) : []
     const end = Math.max(attemptTimes(m.schedule).at(-1)! * 1.15, (attempts.at(-1)?.at ?? 0) * 1.05, planned.at(-1) ?? 0)
     return { d, attempts, planned, end }
   })
 })
 
 function waiting(d: Delivery): string {
-  if (d.endpoint_status === 'belum') return 'Menunggu alamat tujuannya diverifikasi.'
+  if (d.endpoint_status === 'belum') return d.kind === 'webhook' ? 'Menunggu alamat tujuannya diverifikasi.' : 'Aksesnya ditolak. Menunggu tujuannya disambungkan lagi.'
   if (d.endpoint_status === 'jeda') return 'Menunggu tujuannya dilanjutkan.'
   if (d.endpoint_status === 'mati') return 'Tujuannya dimatikan. Aktifkan lagi untuk melanjutkan.'
   const next = (Date.parse(d.next_at) - now.value) / 1000
   const open = d.open_until ? (Date.parse(d.open_until) - now.value) / 1000 : 0
   if (open > 0 && open >= next) return `Tujuan ini ditahan sementara karena gagal beruntun. Diperiksa lagi dalam ${span(open)}.`
+  const hold = d.hold_until ? (Date.parse(d.hold_until) - now.value) / 1000 : 0
+  if (hold > 0 && hold >= next) return `Mengikuti batas kecepatan. Dikirim dalam ${span(hold)}.`
   return next > 0 ? `Percobaan berikutnya dalam ${span(next)}.` : 'Segera dikirim.'
 }
 async function act(d: Delivery, what: 'redeliver' | 'cancel') {
@@ -54,13 +56,13 @@ async function act(d: Delivery, what: 'redeliver' | 'cancel') {
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <template v-if="data">
     <RouterLink :to="`/a/${app}/pesan`">Semua pesan</RouterLink>
-    <h1>{{ data[0].type }}</h1>
-    <p class="soft wrap meta"><code>{{ data[0].id }}</code> <span>{{ fullTime(data[0].created_at) }}</span></p>
+    <h1>{{ data[0].title || data[0].type }}</h1>
+    <p class="soft wrap meta"><b v-if="data[0].title">{{ data[0].type }}</b> <code>{{ data[0].id }}</code> <span>{{ fullTime(data[0].created_at) }}</span></p>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
 
     <article v-for="{ d, attempts, planned, end } in strips" :key="d.id" class="label resi">
       <header>
-        <div class="to"><RouterLink :to="`/a/${app}/tujuan/${d.endpoint}`">{{ names.get(d.endpoint) }}</RouterLink><span class="soft wrap">{{ host(d.url) }}</span></div>
+        <div class="to"><RouterLink :to="`/a/${app}/tujuan/${d.endpoint}`">{{ names.get(d.endpoint) }}</RouterLink><span class="soft wrap">{{ where(d) }}</span></div>
         <div class="state"><Sticker :kind="d.status">{{ statusText[d.status] }}</Sticker>
           <span v-if="d.status === 'sampai' && d.finished_at" class="num">{{ d.log.length === 1 ? 'Sekali kirim' : `${span((Date.parse(d.finished_at) - Date.parse(data[0].created_at)) / 1000)} setelah dibuat` }}</span></div>
       </header>
@@ -70,7 +72,7 @@ async function act(d: Delivery, what: 'redeliver' | 'cancel') {
           <p class="num">
             <template v-if="d.status === 'menunggu'">{{ waiting(d) }}</template>
             <template v-else-if="d.status === 'mengirim'">Sedang dikirim.</template>
-            <template v-else-if="d.status === 'gagal'">Semua percobaan habis. Kirim ulang setelah servernya diperbaiki.</template>
+            <template v-else-if="d.status === 'gagal'">{{ d.kind !== 'webhook' && d.log.length === 1 ? 'Pesan ini ditolak, jadi tidak diulang.' : 'Semua percobaan habis. Kirim ulang setelah tujuannya diperbaiki.' }}</template>
             <template v-else-if="d.status === 'batal'">Dibatalkan.</template>
           </p>
           <span v-if="can('pengembang')" class="row">
@@ -91,7 +93,7 @@ async function act(d: Delivery, what: 'redeliver' | 'cancel') {
     </article>
     <p v-if="strips.length === 0" class="label empty">Tidak ada tujuan yang meminta jenis pesan ini saat pesannya masuk.</p>
 
-    <h2>Isi yang dikirim</h2>
+    <h2>Isi pesan</h2>
     <pre class="code">{{ JSON.stringify(data[0].body, null, 2) }}</pre>
     <p v-if="data[0].idempotency_key" class="soft wrap idem">Idempotency-Key: <code>{{ data[0].idempotency_key }}</code></p>
   </template>
@@ -99,6 +101,7 @@ async function act(d: Delivery, what: 'redeliver' | 'cancel') {
 <style scoped>
 h1 { margin: 10px 0 4px; overflow-wrap: anywhere; }
 .meta { margin-bottom: 20px; }
+.meta b { font-weight: 600; margin-right: 10px; }
 .meta span { margin-left: 10px; }
 .resi { margin-bottom: 18px; }
 header { display: grid; grid-template-columns: 1fr auto; border-bottom: 2px solid var(--ink); }

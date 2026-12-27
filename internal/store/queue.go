@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Nbilfr/sampai/internal/chat"
 	"github.com/Nbilfr/sampai/internal/ids"
 	"github.com/Nbilfr/sampai/internal/retry"
 	"github.com/Nbilfr/sampai/internal/webhook"
@@ -25,9 +26,11 @@ type Job struct {
 	Attempts   int
 	Step       int
 	Secrets    []webhook.Secret `db:"-"`
+	Chat       *chat.Target     `db:"-"` // nil for a webhook
 
-	Secret    []byte
-	OldSecret []byte
+	Secret     []byte
+	OldSecret  []byte
+	Credential []byte
 }
 
 // Claim leases up to limit due deliveries.
@@ -44,6 +47,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]Jo
 		rows, _ := tx.Query(ctx, `
 			select e.id from endpoints e
 			where e.status = 'aktif' and (e.open_until is null or e.open_until <= now())
+			  and (e.hold_until is null or e.hold_until <= now())
 			  and exists (select 1 from deliveries d where d.endpoint_id = e.id and d.status = 'menunggu' and d.next_at <= now())
 			order by e.last_claimed_at
 			limit $1
@@ -78,7 +82,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]Jo
 				returning d.*
 			)
 			select d.id, d.lease::text as lease, d.app_id, d.endpoint_id, d.message_id, d.attempts, d.step,
-				e.url, m.body, a.schedule, e.secret,
+				e.url, m.body, a.schedule, e.secret, e.credential,
 				case when e.old_secret_until > now() then e.old_secret end as old_secret
 			from taken d
 			join endpoints e on e.id = d.endpoint_id
@@ -93,6 +97,13 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]Jo
 		if jobs[i].Secrets, err = s.openSecrets(jobs[i].EndpointID, jobs[i].Secret, jobs[i].OldSecret); err != nil {
 			return nil, err
 		}
+		if jobs[i].Credential != nil {
+			t, err := s.openTarget(jobs[i].EndpointID, jobs[i].Credential)
+			if err != nil {
+				return nil, err
+			}
+			jobs[i].Chat = &t
+		}
 	}
 	return jobs, nil
 }
@@ -100,7 +111,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]Jo
 // NextDue returns how long until some delivery can be claimed, at most max.
 func (s *Store) NextDue(ctx context.Context, max time.Duration) (time.Duration, error) {
 	secs, err := scalar[*float64](ctx, s.Pool, `
-		select extract(epoch from min(greatest(d.next_at, coalesce(e.open_until, d.next_at))) - now())::float8
+		select extract(epoch from min(greatest(d.next_at, e.open_until, e.hold_until)) - now())::float8
 		from endpoints e
 		cross join lateral (
 			select next_at from deliveries where endpoint_id = e.id and status = 'menunggu' order by next_at limit 1
@@ -120,7 +131,21 @@ type Result struct {
 	Error      string // set when there was no response
 	Response   string
 	RetryAfter time.Duration
+
+	Hold    time.Duration // send nothing to this endpoint for so long
+	Verdict Verdict       // why a failure is not an outage
 }
+
+// Verdict sets apart the failures that say nothing about whether the other
+// side is up. They leave the breaker alone.
+type Verdict int
+
+const (
+	Outage  Verdict = iota // try again on schedule
+	Limited                // too fast: repeat after Hold, without using up a retry
+	Denied                 // the token was withdrawn: wait for a new one
+	Refused                // this message will never be accepted
+)
 
 func (r Result) OK() bool { return r.StatusCode >= 200 && r.StatusCode < 300 }
 
@@ -185,6 +210,14 @@ func (s *Store) Complete(ctx context.Context, j Job, r Result) error {
 		if err := r.insert(ctx, tx, j, attempts+1); err != nil {
 			return err
 		}
+		if r.Hold > 0 {
+			if _, err := tx.Exec(ctx, `update endpoints set hold_until = now() + make_interval(secs => $2) where id = $1`, j.EndpointID, r.Hold.Seconds()); err != nil {
+				return err
+			}
+		}
+		if !r.OK() && r.Verdict != Outage {
+			return s.settle(ctx, tx, j, r, held)
+		}
 
 		switch {
 		case r.OK() && (held || status == "menunggu"):
@@ -239,6 +272,30 @@ func (s *Store) Complete(ctx context.Context, j Job, r Result) error {
 	})
 }
 
+// settle handles the failures that are not outages.
+func (s *Store) settle(ctx context.Context, tx pgx.Tx, j Job, r Result, held bool) error {
+	var err error
+	switch {
+	case !held:
+		_, err = tx.Exec(ctx, `update deliveries set attempts = attempts + 1 where id = $1`, j.ID)
+	case r.Verdict == Refused:
+		_, err = tx.Exec(ctx, `
+			update deliveries set status = 'gagal', attempts = attempts + 1, lease = null, lease_until = null, finished_at = now()
+			where id = $1`, j.ID)
+	default:
+		_, err = tx.Exec(ctx, `
+			update deliveries set status = 'menunggu', attempts = attempts + 1, lease = null, lease_until = null where id = $1`, j.ID)
+	}
+	if err != nil || r.Verdict != Denied {
+		return err
+	}
+	// Messages keep queueing for it, unlike for an endpoint that is off. A
+	// token that was replaced while the request ran is not to blame.
+	_, err = tx.Exec(ctx, `
+		update endpoints set status = 'belum', status_reason = 'akses' where id = $1 and status = 'aktif' and credential = $2`, j.EndpointID, j.Credential)
+	return err
+}
+
 // completeHealthy records a success without locking the endpoint, which would
 // make all deliveries to it wait for each other's commit. It declines when the
 // lease is gone or the breaker has something to forget. A failure that commits
@@ -250,10 +307,12 @@ func (s *Store) completeHealthy(ctx context.Context, j Job, r Result) (bool, err
 			where id = $1 and status = 'mengirim' and lease::text = $2
 			  and exists (select 1 from endpoints where id = $3 and failures = 0 and open_until is null)
 			returning id, app_id, endpoint_id, attempts
+		), held as (
+			update endpoints set hold_until = now() + make_interval(secs => $8::float8) where id = $3 and $8::float8 > 0
 		)
 		insert into attempts (delivery_id, app_id, endpoint_id, number, started_at, duration_ms, status_code, error, response, ok)
 		select id, app_id, endpoint_id, attempts, $4, $5, $6, '', $7, true from d`,
-		j.ID, j.Lease, j.EndpointID, r.Started, r.Duration.Milliseconds(), r.StatusCode, r.Response)
+		j.ID, j.Lease, j.EndpointID, r.Started, r.Duration.Milliseconds(), r.StatusCode, r.Response, r.Hold.Seconds())
 	return tag.RowsAffected() == 1, err
 }
 
@@ -338,6 +397,7 @@ type NewMessage struct {
 	AppID          string
 	ID             string
 	EventType      string
+	Title          string
 	Body           []byte
 	CreatedAt      time.Time
 	IdempotencyKey string
@@ -358,9 +418,9 @@ func (s *Store) Accept(ctx context.Context, n NewMessage) (Message, error) {
 		// A concurrent request with the same key waits here until the first
 		// one commits.
 		tag, err := tx.Exec(ctx, `
-			insert into messages (id, app_id, event_type, body, idempotency_key, request_hash, created_at)
-			values ($1, $2, $3, $4, $5, $6, $7) on conflict (app_id, idempotency_key) do nothing`,
-			n.ID, n.AppID, n.EventType, n.Body, key, n.RequestHash, n.CreatedAt)
+			insert into messages (id, app_id, event_type, body, idempotency_key, request_hash, created_at, title)
+			values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (app_id, idempotency_key) do nothing`,
+			n.ID, n.AppID, n.EventType, n.Body, key, n.RequestHash, n.CreatedAt, n.Title)
 		if err != nil {
 			return err
 		}
@@ -397,7 +457,7 @@ func (s *Store) Accept(ctx context.Context, n NewMessage) (Message, error) {
 				return ErrLimit
 			}
 		}
-		// "pembayaran.*" matches every type below pembayaran.
+		// "github.issues.*" matches every type below github.issues.
 		rows, _ := tx.Query(ctx, `
 			select id from endpoints
 			where app_id = $1 and status <> 'mati' and (event_types = '{}' or exists (

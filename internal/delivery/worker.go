@@ -104,7 +104,7 @@ func (w *Worker) fail(ctx context.Context, what string, err error) {
 }
 
 func (w *Worker) deliver(ctx context.Context, j store.Job) {
-	r := w.Sender.Send(ctx, j.URL, j.MessageID, j.Body, j.Secrets)
+	r := w.Sender.Deliver(ctx, j)
 	// Losing the result means sending again, so try for a while. After the
 	// lease has run out another worker is responsible.
 	for pause := 100 * time.Millisecond; pause < 5*time.Second; pause *= 2 {

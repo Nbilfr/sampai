@@ -114,9 +114,7 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) error {
 	return done(w)
 }
 
-// startGuest opens a temporary team with three receivers and a few messages.
-// Nothing in it is made up: the messages go through the same queue and over
-// HTTP to the receivers.
+// startGuest opens an empty team that disappears after a day.
 func (s *Server) startGuest(w http.ResponseWriter, r *http.Request) error {
 	if !s.cfg.Guests {
 		return problem{http.StatusForbidden, "tertutup", "Mode tamu sedang ditutup."}
@@ -131,38 +129,10 @@ func (s *Server) startGuest(w http.ResponseWriter, r *http.Request) error {
 	} else if err != nil {
 		return err
 	}
-	for _, e := range []struct {
-		name, mode string
-		types      []string
-	}{
-		{"Gudang", "terima", []string{"pesanan.*", "stok.*"}},
-		{"Pembukuan", "acak", []string{"pembayaran.*"}},
-		{"Notifikasi pelanggan", "tolak", []string{}},
-	} {
-		if _, err := s.store.CreateReceiver(ctx, app, s.receiverPrefix(), e.mode, store.EndpointInput{Description: e.name, EventTypes: e.types, MaxConcurrency: 5}); err != nil {
-			return err
-		}
-	}
-	for _, m := range samples {
-		if _, err := s.accept(ctx, app, m.kind, []byte(m.data), ""); err != nil {
-			return err
-		}
-	}
 	if err := s.startSession(w, r, u.ID); err != nil {
 		return err
 	}
 	return reply(w, http.StatusCreated, map[string]string{"app": app})
-}
-
-var samples = []struct{ kind, data string }{
-	{"pesanan.dibuat", `{"pesanan":"TK-1042","pelanggan":"Ratna","total":185000}`},
-	{"pembayaran.berhasil", `{"pesanan":"TK-1042","metode":"qris","jumlah":185000}`},
-	{"pesanan.dibuat", `{"pesanan":"TK-1043","pelanggan":"Bagas","total":72000}`},
-	{"stok.menipis", `{"barang":"Kopi Gayo 250 g","sisa":4}`},
-	{"pembayaran.berhasil", `{"pesanan":"TK-1043","metode":"transfer","jumlah":72000}`},
-	{"pesanan.dikirim", `{"pesanan":"TK-1042","kurir":"JNE"}`},
-	{"pembayaran.gagal", `{"pesanan":"TK-1044","metode":"kartu","alasan":"saldo kurang"}`},
-	{"pesanan.dibuat", `{"pesanan":"TK-1045","pelanggan":"Wulan","total":240000}`},
 }
 
 func (s *Server) createTeam(w http.ResponseWriter, r *http.Request) error {

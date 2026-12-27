@@ -40,6 +40,7 @@ export const errors: Record<string, string> = {
   'tls': 'Sertifikat HTTPS bermasalah',
   'ditolak': 'Koneksi ditolak',
   'koneksi': 'Koneksi terputus',
+  'isi': 'Isi pesan tidak bisa diubah',
   'pekerja-hilang': 'Pekerja berhenti di tengah kiriman',
 }
 
@@ -52,6 +53,10 @@ export const modes = {
 } as const
 
 export const statusText = { menunggu: 'Menunggu', mengirim: 'Mengirim', sampai: 'Sampai', gagal: 'Gagal', batal: 'Batal' } as const
+export const kinds = { webhook: 'Server', discord: 'Discord', telegram: 'Telegram' } as const
+/** Where an endpoint sends to, in a few words. */
+export const where = (e: { kind: keyof typeof kinds; url: string; place?: string }) =>
+  e.kind === 'webhook' ? host(e.url) : kinds[e.kind] + (e.place ? `, ${e.place}` : '')
 export const host = (url: string) => {
   try {
     const u = new URL(url)

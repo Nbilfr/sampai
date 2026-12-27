@@ -27,6 +27,7 @@ type Config struct {
 	Guests         bool
 	SignUp         bool
 	AllowPrivate   bool
+	FrontApp       string // app whose deliveries the front page shows
 }
 
 func Load() (Config, error) {
@@ -79,6 +80,7 @@ func Load() (Config, error) {
 	c.KeepDays = num("KEEP_DAYS", 14, 4, 3650) // longer than the retry schedule
 	c.Guests = flag("GUESTS", true)
 	c.SignUp = flag("SIGN_UP", true)
+	c.FrontApp = str("FRONT_APP", "")
 	c.AllowPrivate = flag("ALLOW_PRIVATE_TARGETS", false)
 	return c, errors.Join(errs...)
 }

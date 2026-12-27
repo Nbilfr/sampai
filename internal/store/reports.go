@@ -9,6 +9,7 @@ import (
 type MessageRow struct {
 	ID        string    `json:"id"`
 	EventType string    `json:"type"`
+	Title     string    `json:"title"`
 	CreatedAt time.Time `json:"created_at"`
 	Total     int       `json:"total"`
 	Delivered int       `json:"delivered"`
@@ -27,13 +28,13 @@ type MessageFilter struct {
 
 func (s *Store) Messages(ctx context.Context, app string, f MessageFilter) ([]MessageRow, error) {
 	return many[MessageRow](ctx, s.Pool, `
-		select m.id, m.event_type, m.created_at, count(d.id) as total,
+		select m.id, m.event_type, m.title, m.created_at, count(d.id) as total,
 			count(*) filter (where d.status = 'sampai') as delivered,
 			count(*) filter (where d.status in ('menunggu', 'mengirim')) as waiting,
 			count(*) filter (where d.status = 'gagal') as failed,
 			coalesce(sum(d.attempts), 0)::int as attempts
 		from (
-			select id, event_type, created_at from messages m
+			select id, event_type, title, created_at from messages m
 			where app_id = $1
 			  and ($2 = '' or id < $2)
 			  and ($3 = '' or event_type = $3 or ($3 like '%.*' and starts_with(event_type, left($3, -1))))
@@ -41,7 +42,7 @@ func (s *Store) Messages(ctx context.Context, app string, f MessageFilter) ([]Me
 			  and ($5 = '' or exists (select 1 from deliveries d where d.message_id = m.id and d.status = $5))
 			order by id desc limit $6
 		) m left join deliveries d on d.message_id = m.id
-		group by m.id, m.event_type, m.created_at order by m.id desc`,
+		group by m.id, m.event_type, m.title, m.created_at order by m.id desc`,
 		app, f.Before, f.Type, f.ID, f.Status, f.Limit)
 }
 
@@ -58,9 +59,11 @@ type AttemptRow struct {
 type DeliveryRow struct {
 	ID             string       `json:"id"`
 	EndpointID     string       `json:"endpoint"`
+	Kind           string       `json:"kind"`
 	URL            string       `json:"url"`
 	EndpointStatus string       `json:"endpoint_status"`
 	OpenUntil      *time.Time   `json:"open_until"`
+	HoldUntil      *time.Time   `json:"hold_until"`
 	Status         string       `json:"status"`
 	Attempts       int          `json:"attempts"`
 	Step           int          `json:"step"`
@@ -73,6 +76,7 @@ type DeliveryRow struct {
 type MessageDetail struct {
 	ID             string          `json:"id"`
 	EventType      string          `json:"type"`
+	Title          string          `json:"title"`
 	CreatedAt      time.Time       `json:"created_at"`
 	IdempotencyKey *string         `json:"idempotency_key"`
 	Body           json.RawMessage `json:"body"`
@@ -82,14 +86,15 @@ type MessageDetail struct {
 
 func (s *Store) MessageDetail(ctx context.Context, app, id string) (MessageDetail, error) {
 	m, err := one[MessageDetail](ctx, s.Pool, `
-		select m.id, m.event_type, m.created_at, m.idempotency_key, m.body, a.schedule
+		select m.id, m.event_type, m.title, m.created_at, m.idempotency_key, m.body, a.schedule
 		from messages m join apps a on a.id = m.app_id where m.app_id = $1 and m.id = $2`, app, id)
 	if err != nil {
 		return m, err
 	}
 	m.Deliveries, err = many[DeliveryRow](ctx, s.Pool, `
-		select d.id, d.endpoint_id, e.url, e.status as endpoint_status,
+		select d.id, d.endpoint_id, e.kind, e.url, e.status as endpoint_status,
 			case when e.open_until > now() then e.open_until end as open_until,
+			case when e.hold_until > now() then e.hold_until end as hold_until,
 			d.status, d.attempts, d.step, d.next_at, d.finished_at, d.created_at,
 			coalesce((
 				select jsonb_agg(jsonb_build_object('number', a.number, 'started_at', a.started_at, 'duration_ms', a.duration_ms,

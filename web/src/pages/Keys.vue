@@ -15,8 +15,8 @@ const origin = location.origin
 const curl = computed(() => `curl -X POST ${origin}/v1/messages \\
   -H "Authorization: Bearer ${token.value || 'smp_…'}" \\
   -H "Content-Type: application/json" \\
-  -H "Idempotency-Key: pesanan-1046-dibuat" \\
-  -d '{"type":"pesanan.dibuat","data":{"pesanan":"TK-1046","total":98000}}'`)
+  -H "Idempotency-Key: deploy-184" \\
+  -d '{"type":"deploy.selesai","data":{"versi":"1.4.2","lingkungan":"produksi"}}'`)
 
 async function create() {
   failure.value = ''

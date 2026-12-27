@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Nbilfr/sampai/internal/auth"
+	"github.com/Nbilfr/sampai/internal/chat"
 	"github.com/Nbilfr/sampai/internal/ids"
 	"github.com/Nbilfr/sampai/internal/netguard"
 	"github.com/Nbilfr/sampai/internal/retry"
@@ -35,7 +36,7 @@ var (
 // signs the same bytes.
 func (s *Server) accept(ctx context.Context, app, kind string, data json.RawMessage, key string) (store.Message, error) {
 	if len(kind) > 128 || !eventType.MatchString(kind) {
-		return store.Message{}, bad(`"type" berisi huruf, angka, dan garis bawah yang dipisah titik, misalnya pembayaran.berhasil.`)
+		return store.Message{}, bad(`"type" berisi huruf, angka, dan garis bawah yang dipisah titik, misalnya deploy.selesai.`)
 	}
 	if len(data) == 0 {
 		return store.Message{}, bad(`"data" wajib diisi.`)
@@ -64,6 +65,11 @@ func (s *Server) accept(ctx context.Context, app, kind string, data json.RawMess
 		return store.Message{}, err
 	}
 	n.Body = body
+	if strings.HasPrefix(kind, "github.") {
+		if note, err := chat.Compose(body); err == nil {
+			n.Title = strings.ReplaceAll(note.Title, "\x00", "")
+		}
+	}
 	sum := sha256.Sum256(append([]byte(kind+"\x00"), compact.Bytes()...))
 	n.RequestHash = sum[:]
 	m, err := s.store.Accept(ctx, n)
@@ -319,6 +325,7 @@ type endpointInput struct {
 	EventTypes     []string `json:"event_types"`
 	MaxConcurrency int      `json:"max_concurrency"`
 	Receiver       string   `json:"receiver"` // mode, instead of a URL
+	chatInput
 }
 
 var receiverModes = []string{"terima", "tolak", "lambat", "sibuk", "acak"}
@@ -338,7 +345,7 @@ func (in endpointInput) check() (store.EndpointInput, error) {
 	for _, t := range in.EventTypes {
 		t = strings.TrimSpace(t)
 		if len(t) > 128 || !eventPattern.MatchString(t) {
-			return out, bad("Jenis pesan " + strconv.Quote(t) + " tidak valid. Contoh: pembayaran.berhasil atau pembayaran.*")
+			return out, bad("Jenis pesan " + strconv.Quote(t) + " tidak valid. Contoh: github.push atau github.issues.*")
 		}
 		if !slices.Contains(out.EventTypes, t) {
 			out.EventTypes = append(out.EventTypes, t)
@@ -373,6 +380,22 @@ func (s *Server) createEndpoint(w http.ResponseWriter, r *http.Request) error {
 	}
 	var id string
 	switch {
+	case chatNames[in.Kind] != "":
+		// Guests may do this too: only the holder of the token can send there.
+		t, err := in.target()
+		if err != nil {
+			return err
+		}
+		place, err := s.connectChat(r, g, t)
+		if err != nil {
+			return err
+		}
+		id, err = s.store.CreateChat(r.Context(), g.App, t, place, out)
+		if err != nil {
+			return endpointLimit(err)
+		}
+	case in.Kind != "" && in.Kind != "webhook":
+		return bad("Jenis tujuan tidak dikenal.")
 	case in.Receiver != "":
 		if !slices.Contains(receiverModes, in.Receiver) {
 			return bad("Perilaku penerima uji tidak dikenal.")
@@ -386,13 +409,54 @@ func (s *Server) createEndpoint(w http.ResponseWriter, r *http.Request) error {
 		}
 		id, err = s.store.CreateEndpoint(r.Context(), g.App, out)
 	}
-	if errors.Is(err, store.ErrLimit) {
-		return problem{http.StatusConflict, "batas", "Paling banyak 20 tujuan per aplikasi."}
-	} else if err != nil {
-		return err
+	if err != nil {
+		return endpointLimit(err)
 	}
 	s.audit(r, g, "tujuan.dibuat", out.Description)
 	return reply(w, http.StatusCreated, map[string]string{"id": id})
+}
+
+func endpointLimit(err error) error {
+	if errors.Is(err, store.ErrLimit) {
+		return problem{http.StatusConflict, "batas", "Paling banyak 20 tujuan per aplikasi."}
+	}
+	return err
+}
+
+// updateChat replaces the token or place when new ones are given. Telegram
+// needs only the changed part, as the token is never sent to the browser.
+func (s *Server) updateChat(r *http.Request, g grant, old store.Endpoint, in chatInput) error {
+	if in.DiscordURL == "" && in.TelegramToken == "" && in.TelegramChat == "" {
+		return nil
+	}
+	in.Kind = old.Kind
+	if in.Kind == chat.Telegram && (in.TelegramToken == "" || in.TelegramChat == "") {
+		now, err := s.store.Chat(r.Context(), g.App, old.ID)
+		if err != nil {
+			return err
+		}
+		if in.TelegramToken == "" {
+			in.TelegramToken = now.Token
+		}
+		if in.TelegramChat == "" {
+			in.TelegramChat, in.TelegramTopic = now.ID, now.Thread
+		}
+	}
+	t, err := in.target()
+	if err != nil {
+		return err
+	}
+	place, err := s.connectChat(r, g, t)
+	if err != nil {
+		return err
+	}
+	if err := s.store.SetChat(r.Context(), g.App, old.ID, t, place); err != nil {
+		return err
+	}
+	if old.Status == "jeda" {
+		return nil
+	}
+	return s.store.ActivateEndpoint(r.Context(), g.App, old.ID, t.Name())
 }
 
 func (s *Server) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
@@ -412,7 +476,15 @@ func (s *Server) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if in.URL == old.URL || old.Receiver != nil {
+	if old.Kind != "webhook" {
+		if err := s.updateChat(r, g, old, in.chatInput); err != nil {
+			return err
+		}
+		if old, err = s.store.Endpoint(r.Context(), g.App, old.ID); err != nil {
+			return err
+		}
+		out.URL, out.MaxConcurrency = old.URL, 1
+	} else if in.URL == old.URL || old.Receiver != nil {
 		out.URL = old.URL // a receiver's address is fixed
 	} else if g.Guest {
 		return errGuest
@@ -453,7 +525,15 @@ func (s *Server) activateEndpoint(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	if e.Receiver == nil && e.Status != "jeda" {
+	if e.Kind != "webhook" && e.Status != "jeda" {
+		t, err := s.store.Chat(r.Context(), g.App, e.ID)
+		if err != nil {
+			return err
+		}
+		if _, err := s.connectChat(r, g, t); err != nil {
+			return err
+		}
+	} else if e.Receiver == nil && e.Status != "jeda" {
 		if !s.verify.allow(g.TeamID) {
 			return errSlow
 		}

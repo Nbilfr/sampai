@@ -2,16 +2,21 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Nbilfr/sampai/internal/chat"
 	"github.com/Nbilfr/sampai/internal/ids"
 	"github.com/Nbilfr/sampai/internal/webhook"
 )
 
 type Endpoint struct {
 	ID             string     `json:"id"`
+	Kind           string     `json:"kind"`
+	Place          string     `json:"place"` // name of the channel or chat
 	URL            string     `json:"url"`
 	Description    string     `json:"description"`
 	EventTypes     []string   `json:"event_types"`
@@ -20,6 +25,7 @@ type Endpoint struct {
 	MaxConcurrency int        `json:"max_concurrency"`
 	Failures       int        `json:"failures"`
 	OpenUntil      *time.Time `json:"open_until"`
+	HoldUntil      *time.Time `json:"hold_until"` // rate limit
 	FailingSince   *time.Time `json:"failing_since"`
 	OldSecretUntil *time.Time `json:"old_secret_until"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -35,8 +41,9 @@ type Endpoint struct {
 }
 
 const endpointColumns = `
-	select e.id, e.url, e.description, e.event_types, e.status, e.status_reason, e.max_concurrency, e.failures,
+	select e.id, e.kind, e.place, e.url, e.description, e.event_types, e.status, e.status_reason, e.max_concurrency, e.failures,
 		case when e.open_until > now() then e.open_until end as open_until, e.failing_since,
+		case when e.hold_until > now() then e.hold_until end as hold_until,
 		case when e.old_secret_until > now() then e.old_secret_until end as old_secret_until, e.created_at,
 		r.mode as receiver, r.token,
 		(select count(*) from deliveries d where d.endpoint_id = e.id and d.status = 'menunggu') as waiting,
@@ -106,6 +113,56 @@ func (s *Store) SetReceiverMode(ctx context.Context, app, endpoint, mode string)
 	return notifyApp(ctx, s.Pool, app)
 }
 
+// CreateChat adds a channel or chat that has already accepted a message.
+func (s *Store) CreateChat(ctx context.Context, app string, t chat.Target, place string, in EndpointInput) (string, error) {
+	id := ids.New("tuj")
+	sealed, err := s.sealTarget(id, t)
+	if err != nil {
+		return "", err
+	}
+	err = changed(ctx, s.Pool, `
+		insert into endpoints (id, app_id, url, description, event_types, max_concurrency, secret, status, kind, credential, place)
+		select $1, $2, $3, $4, $5, 1, $6, 'aktif', $7, $8, $9 where (select count(*) from endpoints where app_id = $2) < $10`,
+		id, app, t.Name(), in.Description, in.EventTypes, s.box.Seal(id, webhook.NewSecret()), t.Kind, sealed, place, maxEndpoints)
+	if err == ErrNotFound {
+		err = ErrLimit
+	}
+	return id, err
+}
+
+// SetChat replaces where a chat endpoint sends to and with which token. What
+// was waiting goes to the new place.
+func (s *Store) SetChat(ctx context.Context, app, id string, t chat.Target, place string) error {
+	sealed, err := s.sealTarget(id, t)
+	if err != nil {
+		return err
+	}
+	return changed(ctx, s.Pool, `
+		update endpoints set url = $4, credential = $5, place = $6, hold_until = null where app_id = $1 and id = $2 and kind = $3`,
+		app, id, t.Kind, t.Name(), sealed, place)
+}
+
+func (s *Store) Chat(ctx context.Context, app, id string) (chat.Target, error) {
+	sealed, err := scalar[[]byte](ctx, s.Pool, `select credential from endpoints where app_id = $1 and id = $2 and kind <> 'webhook'`, app, id)
+	if err != nil {
+		return chat.Target{}, err
+	}
+	return s.openTarget(id, sealed)
+}
+
+func (s *Store) sealTarget(id string, t chat.Target) ([]byte, error) {
+	b, err := json.Marshal(t)
+	return s.box.Seal(id+":tujuan", b), err
+}
+
+func (s *Store) openTarget(id string, sealed []byte) (t chat.Target, err error) {
+	b, err := s.box.Open(id+":tujuan", sealed)
+	if err != nil {
+		return t, errors.New("chat token cannot be decrypted; was MASTER_KEY changed?")
+	}
+	return t, json.Unmarshal(b, &t)
+}
+
 // UpdateEndpoint pauses deliveries when the URL changes, because the new one
 // may belong to somebody else.
 func (s *Store) UpdateEndpoint(ctx context.Context, app, id string, in EndpointInput) error {
@@ -137,7 +194,7 @@ func (s *Store) PauseEndpoint(ctx context.Context, app, id string) error {
 func (s *Store) ActivateEndpoint(ctx context.Context, app, id, url string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		if err := changed(ctx, tx, `
-			update endpoints set status = 'aktif', status_reason = '', failures = 0, trips = 0, open_until = null, failing_since = null
+			update endpoints set status = 'aktif', status_reason = '', failures = 0, trips = 0, open_until = null, failing_since = null, hold_until = null
 			where app_id = $1 and id = $2 and url = $3`, app, id, url); err != nil {
 			return err
 		}

@@ -119,6 +119,11 @@ type service struct {
 
 func start(t *testing.T, change ...func(*config.Config)) *service {
 	t.Helper()
+	return startWith(t, nil, change...)
+}
+
+func startWith(t *testing.T, chat *chatService, change ...func(*config.Config)) *service {
+	t.Helper()
 	dsn := newDatabase(t)
 	st := openStore(t, dsn)
 	srv := httptest.NewUnstartedServer(nil)
@@ -127,7 +132,7 @@ func start(t *testing.T, change ...func(*config.Config)) *service {
 	for _, f := range change {
 		f(&cfg)
 	}
-	s := api.New(cfg, st, sender(), quiet, nil)
+	s := api.New(cfg, st, senderTo(chat), quiet, nil)
 	h, err := s.Handler(web.Files())
 	if err != nil {
 		t.Fatal(err)
@@ -144,15 +149,27 @@ func start(t *testing.T, change ...func(*config.Config)) *service {
 	return &service{t, st, dsn, srv.URL, cfg}
 }
 
-func sender() delivery.Sender {
-	return delivery.Sender{Client: netguard.NewClient(netguard.Options{Timeout: 5 * time.Second, AllowPrivate: true})}
+func sender() delivery.Sender { return senderTo(nil) }
+
+// senderTo uses chat in place of Discord and Telegram.
+func senderTo(chat *chatService) delivery.Sender {
+	s := delivery.Sender{Client: netguard.NewClient(netguard.Options{Timeout: 5 * time.Second, AllowPrivate: true})}
+	if chat != nil {
+		s.DiscordAPI, s.TelegramAPI = chat.URL, chat.URL
+	}
+	return s
 }
 
 // work runs a worker until the test ends or stop is called.
 func work(t *testing.T, st *store.Store, slots int) (stop func()) {
 	t.Helper()
+	return workWith(t, st, slots, nil)
+}
+
+func workWith(t *testing.T, st *store.Store, slots int, chat *chatService) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &delivery.Worker{Store: st, Sender: sender(), Slots: slots, Lease: 20 * time.Second, Log: quiet}
+	w := &delivery.Worker{Store: st, Sender: senderTo(chat), Slots: slots, Lease: 20 * time.Second, Log: quiet}
 	finished := make(chan struct{})
 	go func() { w.Run(ctx); close(finished) }()
 	go st.Listen(ctx, func(string, string) { w.Wake() })

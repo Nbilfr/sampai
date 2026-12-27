@@ -99,7 +99,9 @@ func TestTeamsAreIsolated(t *testing.T) {
 		{"DELETE", "/endpoints/" + ep, nil}, {"POST", "/endpoints/" + ep + "/activate", nil}, {"POST", "/endpoints/" + ep + "/pause", nil},
 		{"POST", "/endpoints/" + ep + "/redeliver", map[string]any{"since": time.Now()}}, {"GET", "/endpoints/" + ep + "/secret", nil},
 		{"POST", "/endpoints/" + ep + "/secret", nil}, {"PUT", "/endpoints/" + ep + "/receiver", map[string]any{"mode": "terima"}},
-		{"GET", "/endpoints/" + ep + "/receipts", nil}, {"GET", "/keys", nil}, {"POST", "/keys", map[string]any{"name": "x"}},
+		{"GET", "/endpoints/" + ep + "/receipts", nil}, {"GET", "/github", nil}, {"POST", "/github", nil}, {"DELETE", "/github", nil},
+		{"GET", "/github/secret", nil}, {"POST", "/github/secret", nil}, {"POST", "/telegram/chats", map[string]any{"token": "1"}},
+		{"GET", "/keys", nil}, {"POST", "/keys", map[string]any{"name": "x"}},
 		{"PATCH", "", map[string]any{"name": "x", "schedule": "cepat"}}, {"DELETE", "", nil},
 	}
 	for _, r := range routes {
@@ -206,6 +208,13 @@ func TestGuest(t *testing.T) {
 	c := s.client()
 	c.app = c.ok("POST", "/api/guest", nil)["app"].(string)
 	work(t, s.st, 16)
+	if n := query[int](t, s.st, `select (select count(*) from messages) + (select count(*) from endpoints)`); n != 0 {
+		t.Errorf("a new guest starts with %d invented rows", n)
+	}
+	c.ok("POST", c.path("/endpoints"), map[string]any{"receiver": "tolak", "description": "Rusak", "event_types": []string{}, "max_concurrency": 5})
+	for i := range 8 {
+		c.send("deploy.selesai", i)
+	}
 	c.want(403, "POST", c.path("/endpoints"), map[string]any{"url": "https://contoh.id", "description": "x", "event_types": []string{}, "max_concurrency": 1})
 
 	broken := query[string](t, s.st, `select endpoint_id from receivers where mode = 'tolak'`)

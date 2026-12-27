@@ -16,7 +16,7 @@ connect(toRef(props, 'app'))
 const now = useNow()
 const left = computed(() => (team.value?.expires_at ? (Date.parse(team.value.expires_at) - now.value) / 1000 : null))
 
-const tabs = [['', 'Ringkasan'], ['/pesan', 'Pesan'], ['/tujuan', 'Tujuan'], ['/kunci', 'Kunci API'], ['/tim', 'Tim']] as const
+const tabs = [['', 'Ringkasan'], ['/pesan', 'Pesan'], ['/sumber', 'Sumber'], ['/tujuan', 'Tujuan'], ['/kunci', 'Kunci API'], ['/tim', 'Tim']] as const
 const active = (path: string) => {
   const rest = route.path.slice(`/a/${props.app}`.length)
   return path === '' ? rest === '' || rest === '/' : rest.startsWith(path)

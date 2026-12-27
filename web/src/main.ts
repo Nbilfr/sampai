@@ -24,6 +24,7 @@ const router = createRouter({
         { path: '', component: () => import('./pages/Overview.vue'), meta: { title: 'Ringkasan' } },
         { path: 'pesan', component: () => import('./pages/Messages.vue'), meta: { title: 'Pesan' } },
         { path: 'pesan/:id', component: () => import('./pages/Message.vue'), props: true, meta: { title: 'Pesan' } },
+        { path: 'sumber', component: () => import('./pages/Source.vue'), meta: { title: 'Sumber' } },
         { path: 'tujuan', component: () => import('./pages/Endpoints.vue'), meta: { title: 'Tujuan' } },
         { path: 'tujuan/:id', component: () => import('./pages/Endpoint.vue'), props: true, meta: { title: 'Tujuan' } },
         { path: 'kunci', component: () => import('./pages/Keys.vue'), meta: { title: 'Kunci API' } },
@@ -39,7 +40,7 @@ router.beforeEach(async (to) => {
   if (to.meta.auth && !session.me?.user) return { path: '/masuk', query: { lanjut: to.fullPath } }
 })
 router.afterEach((to) => {
-  document.title = to.meta.title ? `${to.meta.title} | Sampai` : 'Sampai: webhook yang tidak hilang di jalan'
+  document.title = to.meta.title ? `${to.meta.title} | Sampai` : 'Sampai: event GitHub ke Discord dan Telegram, tanpa yang hilang'
 })
 
 createApp(Root).use(router).mount('#app')

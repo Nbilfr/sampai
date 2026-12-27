@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, type Endpoint, type Overview } from '../api'
-import { num, span } from '../format'
+import { kinds, num, span } from '../format'
 import { useLive, useNow } from '../live'
 import Lanes from '../parts/Lanes.vue'
 import SendMessage from '../parts/SendMessage.vue'
@@ -28,6 +28,7 @@ const sending = ref(false)
 
 const deliveries = computed(() => (data.value ? data.value[0].delivered + data.value[0].waiting + data.value[0].failed : 0))
 const attention = computed(() => (data.value?.[1] ?? []).flatMap((e) => {
+  if (e.status === 'belum' && e.kind !== 'webhook') return [{ e, text: `${kinds[e.kind]} menolak aksesnya. ${num(e.waiting)} kiriman menunggu sampai disambungkan lagi.` }]
   if (e.status === 'belum') return [{ e, text: `Alamatnya belum diverifikasi, jadi ${num(e.waiting)} kiriman menunggu.` }]
   if (e.status === 'mati') return [{ e, text: e.status_reason === '410' ? 'Servernya menjawab 410, artinya tidak mau menerima webhook lagi.' : 'Dimatikan karena gagal terus tanpa satu pun kiriman yang diterima.' }]
   if (e.open_until) return [{ e, text: `Gagal ${e.failures} kali beruntun. Dicoba lagi ${Date.parse(e.open_until) > now.value ? 'dalam ' + span((Date.parse(e.open_until) - now.value) / 1000) : 'sebentar lagi'}, ${num(e.waiting)} kiriman menunggu.` }]
@@ -60,9 +61,12 @@ function sent(msg: string) {
     </section>
 
     <Lanes v-if="data[1].length" :data="data[0]" :endpoints="data[1]" :base="base" />
-    <div v-else class="label empty stack">
-      <p>Tambahkan tujuan dulu supaya pesanmu punya tempat untuk dikirim.</p>
-      <RouterLink class="button main" :to="`${base}/tujuan`">Tambah tujuan</RouterLink>
+    <div v-else class="label start">
+      <h2>Sambungkan dua ujungnya</h2>
+      <ol>
+        <li><div><b>Dari mana pesannya datang</b><p>GitHub, atau aplikasimu sendiri lewat API.</p></div><RouterLink class="button" :to="`${base}/sumber`">Atur sumber</RouterLink></li>
+        <li><div><b>Ke mana pesannya dikirim</b><p>Channel Discord, chat Telegram, atau server lain.</p></div><RouterLink class="button" :to="`${base}/tujuan`">Tambah tujuan</RouterLink></li>
+      </ol>
     </div>
     <SendMessage v-if="sending" :app="id" :types="data[0].types" @close="sending = false" @sent="sent" />
   </template>
@@ -73,8 +77,11 @@ function sent(msg: string) {
 .head select { width: auto; margin: 0; }
 .attention { margin-bottom: 20px; border-left-width: 10px; border-color: var(--ink); border-left-color: var(--bad); }
 .attention h2 { padding: 12px 18px 4px; font-size: 1.1rem; }
-li { padding: 9px 18px; display: flex; gap: 4px 16px; flex-wrap: wrap; }
+.attention li { padding: 9px 18px; display: flex; gap: 4px 16px; flex-wrap: wrap; }
 li + li { border-top: 1px solid var(--line); }
-li a { font-weight: 650; flex: 0 0 200px; }
-li span { flex: 1 1 300px; }
+.attention li a { font-weight: 650; flex: 0 0 200px; }
+.attention li span { flex: 1 1 300px; }
+.start h2 { padding: 16px 20px 12px; border-bottom: 2px solid var(--ink); }
+.start li { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between; padding: 14px 20px; }
+.start li div { flex: 1 1 260px; }
 </style>

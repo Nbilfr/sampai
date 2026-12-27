@@ -7,8 +7,8 @@ const origin = location.origin
 const send = `curl -X POST ${origin}/v1/messages \\
   -H "Authorization: Bearer smp_…" \\
   -H "Content-Type: application/json" \\
-  -H "Idempotency-Key: pesanan-1046-dibuat" \\
-  -d '{"type":"pesanan.dibuat","data":{"pesanan":"TK-1046","total":98000}}'`
+  -H "Idempotency-Key: deploy-184" \\
+  -d '{"type":"deploy.selesai","data":{"versi":"1.4.2","lingkungan":"produksi"}}'`
 const receive = `import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 
@@ -46,13 +46,17 @@ const times = attemptTimes('standar')
     <header class="row apart"><RouterLink to="/" class="brand">Sampai</RouterLink><RouterLink v-if="!session.me?.user" to="/masuk">Masuk</RouterLink></header>
     <main class="stack">
       <h1>Panduan</h1>
-      <h2>Mengirim pesan</h2>
+      <h2>GitHub ke chat</h2>
+      <p>Buka <b>Sumber</b> di dasbor dan pasang alamat serta rahasianya di repo GitHub. Lalu buka <b>Tujuan</b> dan tambahkan channel Discord atau chat Telegram. Sampai mengirim satu pesan percobaan sebelum menyimpannya, jadi kamu langsung tahu kalau tokennya salah.</p>
+      <p>Jenis pesannya mengikuti nama event GitHub: <code>github.push</code>, <code>github.pull_request.opened</code>, <code>github.workflow_run.completed</code>, dan seterusnya. Tulis <code>github.pull_request.*</code> di tujuan untuk mengambil semua tindakan dari satu event.</p>
+
+      <h2>Mengirim pesan sendiri</h2>
       <p>Buat kunci di halaman Kunci API, lalu kirim jenis dan isi pesannya. Jawaban 202 berarti pesan sudah tersimpan dan akan dikirim ke setiap tujuan yang meminta jenis itu.</p>
       <pre class="code">{{ send }}</pre>
       <p>Kalau koneksimu putus sebelum ada jawaban, kirim lagi dengan <code>Idempotency-Key</code> yang sama. Pesannya tetap tercatat satu kali. Isi yang berbeda dengan kunci yang sama ditolak dengan 409.</p>
 
       <h2 id="verifikasi">Menerima pesan</h2>
-      <p>Server ini memverifikasi tanda tangan dan menjawab tantangan verifikasi alamat. Formatnya <a href="https://www.standardwebhooks.com">Standard Webhooks</a>, jadi pustaka resminya untuk bahasa lain juga bisa dipakai.</p>
+      <p>Bagian ini untuk tujuan berupa server. Contoh di bawah memverifikasi tanda tangan dan menjawab tantangan verifikasi alamat. Formatnya <a href="https://www.standardwebhooks.com">Standard Webhooks</a>, jadi pustaka resminya untuk bahasa lain juga bisa dipakai.</p>
       <pre class="code">{{ receive }}</pre>
       <p>Satu pesan bisa tiba lebih dari sekali, misalnya saat jawaban servermu hilang di jalan. <code>webhook-id</code> selalu sama untuk pesan yang sama, jadi pakai itu untuk mengenali pengulangan.</p>
 

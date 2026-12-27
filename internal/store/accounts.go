@@ -56,7 +56,7 @@ func (s *Store) CreateGuest(ctx context.Context, life time.Duration, maxTeams in
 			return err
 		}
 		app = ids.New("app")
-		_, err = tx.Exec(ctx, `insert into apps (id, team_id, name, schedule) values ($1, $2, 'Toko contoh', 'cepat')`, app, team)
+		_, err = tx.Exec(ctx, `insert into apps (id, team_id, name, schedule) values ($1, $2, 'Percobaan', 'cepat')`, app, team)
 		return err
 	})
 	return u, app, err

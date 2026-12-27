@@ -7,9 +7,10 @@ jar=$(mktemp)
 json() { curl -fsS -b "$jar" -c "$jar" -H 'Content-Type: application/json' "$@"; }
 
 app=$(json -X POST "$base/api/guest" -d '{}' | jq -er .app)
+json -X POST "$base/api/apps/$app/endpoints" -d '{"receiver":"terima","description":"Penerima","event_types":[],"max_concurrency":5}' >/dev/null
 token=$(json -X POST "$base/api/apps/$app/keys" -d '{"name":"smoke"}' | jq -er .token)
 id=$(curl -fsS -X POST "$base/v1/messages" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  -d '{"type":"pesanan.dibuat","data":{"pesanan":"TK-1"}}' | jq -er .id)
+  -d '{"type":"deploy.selesai","data":{"versi":"1"}}' | jq -er .id)
 i=0
 until json "$base/api/apps/$app/messages/$id" | jq -e 'any(.deliveries[]; .status == "sampai")' >/dev/null; do
   i=$((i + 1))

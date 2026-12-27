@@ -107,7 +107,7 @@ func FromEnv(service string, home Home, log *slog.Logger) (*Tracer, error) {
 // skipped requests are health checks, event streams that stay open for as
 // long as a page does, and files.
 func skipped(p string) bool {
-	return p == "/healthz" || strings.HasPrefix(p, "/api/") && strings.HasSuffix(p, "/live") || strings.HasPrefix(p, "/assets/") || (!strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/v1/") && !strings.HasPrefix(p, "/uji/") && path.Ext(p) != "")
+	return p == "/healthz" || strings.HasPrefix(p, "/api/") && strings.HasSuffix(p, "/live") || strings.HasPrefix(p, "/assets/") || (!strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/v1/") && !strings.HasPrefix(p, "/uji/") && !strings.HasPrefix(p, "/github/") && path.Ext(p) != "")
 }
 
 type recorder struct {

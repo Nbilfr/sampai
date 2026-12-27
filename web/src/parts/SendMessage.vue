@@ -5,8 +5,8 @@ import Modal from './Modal.vue'
 
 const props = defineProps<{ app: string; types: string[] }>()
 const emit = defineEmits<{ close: []; sent: [id: string] }>()
-const kind = ref(props.types[0] ?? 'pesanan.dibuat')
-const data = ref('{\n  "pesanan": "TK-1046",\n  "total": 98000\n}')
+const kind = ref(props.types.find((t) => !t.startsWith('github.')) ?? 'catatan.baru')
+const data = ref('{\n  "isi": ""\n}')
 const count = ref(1)
 const error = ref('')
 const busy = ref(false)

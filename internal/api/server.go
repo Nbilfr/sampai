@@ -31,6 +31,8 @@ type Server struct {
 	closing chan struct{}
 	trace   *trace.Tracer
 
+	frontLog frontCache
+
 	ingest, login, account, guest, verify *limiter
 }
 
@@ -229,6 +231,9 @@ func (s *Server) Handler(dashboard fs.FS) (http.Handler, error) {
 		return reply(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 
+	on("POST /github/{source}", s.receiveGitHub)
+
+	on("GET /api/front", s.front)
 	on("GET /api/me", s.me)
 	on("POST /api/register", s.register)
 	on("POST /api/login", s.signIn)
@@ -268,6 +273,12 @@ func (s *Server) Handler(dashboard fs.FS) (http.Handler, error) {
 	on("POST /api/apps/{app}/endpoints/{id}/secret", s.rotateSecret)
 	on("PUT /api/apps/{app}/endpoints/{id}/receiver", s.setReceiver)
 	on("GET /api/apps/{app}/endpoints/{id}/receipts", s.receipts)
+	on("GET /api/apps/{app}/github", s.githubSource)
+	on("POST /api/apps/{app}/github", s.createGitHubSource)
+	on("DELETE /api/apps/{app}/github", s.deleteGitHubSource)
+	on("GET /api/apps/{app}/github/secret", s.githubSecret)
+	on("POST /api/apps/{app}/github/secret", s.rotateGitHubSecret)
+	on("POST /api/apps/{app}/telegram/chats", s.telegramChats)
 	on("GET /api/apps/{app}/keys", s.keys)
 	on("POST /api/apps/{app}/keys", s.createKey)
 	on("DELETE /api/apps/{app}/keys/{id}", s.deleteKey)
@@ -275,6 +286,7 @@ func (s *Server) Handler(dashboard fs.FS) (http.Handler, error) {
 	missing := func(http.ResponseWriter, *http.Request) error { return errNotFound }
 	on("/api/", missing)
 	on("/v1/", missing)
+	on("/github/", missing)
 
 	web, err := static(dashboard)
 	if err != nil {
@@ -287,6 +299,7 @@ func (s *Server) Handler(dashboard fs.FS) (http.Handler, error) {
 	csrf := http.NewCrossOriginProtection()
 	csrf.AddInsecureBypassPattern("/v1/")
 	csrf.AddInsecureBypassPattern("/uji/")
+	csrf.AddInsecureBypassPattern("/github/")
 	return s.outer(csrf.Handler(s.trace.Wrap(mux))), nil
 }
 

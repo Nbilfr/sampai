@@ -1,85 +1,93 @@
 # Sampai
 
-Layanan pengirim webhook. Aplikasimu cukup menyerahkan pesan satu kali. Sampai mengirimnya ke setiap server tujuan, mengulangnya selama tiga hari kalau gagal, dan mencatat semua percobaan.
+Sampai takes events from GitHub, or from your own code over HTTP, and delivers them to Discord, Telegram or any server. If the other side is down it keeps trying for three days, and it records every attempt.
 
-**Coba: https://sampai-nine.vercel.app** (pilih "Coba tanpa daftar")
+Running at https://sampai-nine.vercel.app. "Hubungkan repo" opens a workspace without an account; it is deleted after 24 hours. The interface is in Indonesian.
 
-![Ringkasan kiriman per tujuan](docs/ringkasan.webp)
+The backend is Go, the dashboard is Vue 3 with TypeScript, and the queue lives in PostgreSQL. Everything builds into one binary.
 
-Backend ditulis dengan Go, dasbornya dengan Vue 3 dan TypeScript, antreannya di PostgreSQL. Hasil akhirnya satu berkas biner yang sudah memuat dasbor.
+## Not every failure is an outage
 
-## Menjalankan
+The first version only delivered signed webhooks to other people's servers. There, any failure means the same thing: wait and try again. Discord and Telegram broke that assumption, because most of their errors say something else.
 
-Dengan Docker:
+| Answer | Meaning | What happens |
+| --- | --- | --- |
+| 429 | Too fast | The channel is held for as long as the service asks. The message keeps its place, and the retry schedule does not move |
+| Discord 401, 403 or 404, Telegram "bot was kicked" | Access withdrawn | Sending stops after that one request. Messages wait until someone connects the channel again |
+| 400 | This message will never be accepted | Only this message fails. The next one goes out |
+| 5xx, timeout | Outage | Up to ten attempts over three days. Five failures in a row pause the endpoint, and a single message then probes it |
+
+Discord counts requests to deleted webhooks against the sender, which is why a 404 is never repeated. Its limits are read from the response headers, as its documentation asks. Telegram has no such headers, so messages to one chat are spaced one second apart, or three seconds in a group.
+
+The hold is a column on the endpoint row that all workers check when they claim work. Two workers therefore cannot exceed a limit together. The mapping is in [`internal/delivery/chat.go`](internal/delivery/chat.go), and the queue in [`internal/store/queue.go`](internal/store/queue.go).
+
+## How a message travels
+
+GitHub signs each request with a shared secret. Sampai checks `X-Hub-Signature-256` over the raw body before parsing anything, then stores the message and its deliveries in one transaction and answers 202. GitHub does not retry on its own, so nothing slow happens before that answer. A redelivery from GitHub carries the original id and is recognised.
+
+Workers claim deliveries with `for no key update skip locked` and hold them on a 45 second lease. When a worker dies, its leases run out and another one continues. `TestKilledWorkerLosesNothing` kills a worker process in the middle of 200 messages and checks that all of them arrive.
+
+Requests to your own servers follow [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md): HMAC-SHA256 signatures, and a challenge that a new address must answer first. IP addresses are checked when the connection opens, so DNS cannot point an endpoint at the internal network.
+
+Bot tokens and webhook addresses are encrypted with AES-256-GCM. The API never returns them, and errors that would contain them are reduced to a word before they are stored.
+
+## Running it
+
+With Docker:
 
 ```
 echo "MASTER_KEY=$(openssl rand -base64 32)" > .env
 docker compose up --build --scale kirim=2
 ```
 
-Tanpa Docker, perlu Go 1.26 dan Node.js 24. Perintah ini mengunduh PostgreSQL ke folder `.data`:
+Without Docker you need Go 1.26 and Node.js 24. This downloads PostgreSQL into `.data`:
 
 ```
 npm --prefix web ci && npm --prefix web run build
 go run ./cmd/dev
 ```
 
-Buka http://localhost:8080 lalu pilih "Coba tanpa daftar". Tim tamu berisi tiga penerima uji, salah satunya sengaja rusak.
+Then open http://localhost:8080. GitHub can only reach an address that is public, so set `PUBLIC_URL` when you use a tunnel.
 
-`go test ./...` menjalankan semua tes, termasuk tes dengan PostgreSQL sungguhan. `npm --prefix web test` menguji hitungan jadwal di dasbor.
+To connect a repository, open Sumber and copy the address and secret into the repository's webhook settings. Then open Tujuan and paste a Discord webhook address, or a bot token from @BotFather. Sampai posts one message there before it saves the endpoint.
 
-## Cara kerjanya
-
-**Menerima.** `POST /v1/messages` menyimpan pesan dan daftar kirimannya dalam satu transaksi, baru menjawab 202. Permintaan ulang dengan `Idempotency-Key` yang sama mendapat pesan yang sama.
-
-**Membagi kerja.** Pekerja mengambil kiriman dengan `for no key update skip locked` dan memegangnya dengan sewa 45 detik. Baris tujuan dikunci lebih dulu, jadi batas kiriman bersamaan berlaku untuk semua pekerja sekaligus. Kalau pekerja mati, sewanya habis dan pekerja lain melanjutkan. `TestKilledWorkerLosesNothing` mematikan proses pekerja secara paksa di tengah 200 pesan dan memeriksa bahwa semuanya tetap tiba.
-
-**Mengulang.** Sepuluh percobaan mengikuti jadwal Standard Webhooks, dari 5 detik sampai 24 jam, ditambah acak sampai 20%. `Retry-After` dihormati.
-
-**Menahan.** Lima kegagalan beruntun menghentikan kiriman ke tujuan itu. Setelah jeda, satu pesan dikirim untuk memeriksa. Jedanya berlipat dua selama pemeriksaan gagal. Tujuan yang menjawab 410, atau gagal terus selama lima hari, dimatikan.
-
-**Mengamankan.** Permintaan ditandatangani dengan HMAC-SHA256, dan alamat baru harus menjawab tantangan sebelum dikirimi. Alamat IP diperiksa saat koneksi dibuka, sehingga tujuan tidak bisa diarahkan ke jaringan internal lewat DNS. Rahasia disimpan terenkripsi (AES-256-GCM), kata sandi dengan Argon2id.
-
-**Tim.** Empat peran: pembaca, pengembang, pengelola, pemilik. Undangan memakai tautan sekali pakai, dan tindakan penting tercatat di riwayat tim.
-
-## Kecepatan
-
-Di satu laptop (16 utas, PostgreSQL di mesin yang sama): 2.700 pesan disimpan per detik, 2.200 kiriman per detik ke satu tujuan lokal dengan 50 koneksi bersamaan. Ukur sendiri dengan `UKUR=1 go test -run Throughput -v ./test`.
-
-Awalnya hanya 300 kiriman per detik, karena setiap kiriman yang berhasil mengunci baris tujuannya sampai commit dan `NOTIFY` membuat semua commit mengantre. Sekarang keberhasilan dicatat tanpa kunci itu, dan pemberitahuan ke dasbor digabung di luar transaksi.
-
-## Batasnya
-
-- Satu pesan bisa tiba lebih dari sekali. Penerima perlu mengenali `webhook-id` yang berulang.
-- Urutan tiba tidak dijamin.
-- Satu aplikasi dibatasi 100 pesan per detik. Batas ini dihitung di memori tiap proses, bukan bersama.
-- Demonya berjalan di container Vercel yang berhenti kalau lima menit tidak ada pengunjung. Kiriman yang menunggu dilanjutkan saat ada yang membuka lagi.
-- Belum ada email: alamat pendaftar tidak diverifikasi, kata sandi tidak bisa diatur ulang sendiri, dan tujuan yang mati hanya terlihat di dasbor.
-- Pesan dihapus setelah 14 hari (`KEEP_DAYS`).
-- `MASTER_KEY` belum bisa diganti tanpa membuat ulang rahasia semua tujuan.
-
-## Pemantauan
-
-Situs demo mengirim jejak permintaannya ke [Telusur](https://telusur-ivory.vercel.app), dan siapa pun bisa melihatnya di sana. Isinya hanya metode, pola rute, status, durasi, dan nama kueri seperti `SELECT messages`. Alamat IP, isi pesan, alamat tujuan, dan id tidak ikut. Pengiriman webhook oleh pekerja tidak direkam. Kodenya di [`internal/trace`](internal/trace/trace.go).
-
-Salinan yang kamu jalankan sendiri tidak mengirim apa pun, kecuali `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` diisi alamat penerima OpenTelemetry yang menerima OTLP/JSON. Kuncinya di `OTEL_EXPORTER_OTLP_TRACES_HEADERS`.
-
-## Pengaturan
-
-| Variabel | Bawaan | |
+| Variable | Default | |
 | --- | --- | --- |
-| `DATABASE_URL` | wajib | Alamat langsung, bukan lewat PgBouncer, karena memakai `LISTEN`. `DATABASE_URL_UNPOOLED` dari Neon didahulukan kalau ada |
-| `MASTER_KEY` | wajib | 32 byte acak dalam base64, bisa dibuat dengan `sampai key`. Kunci heksadesimal minimal 16 byte juga diterima |
-| `PUBLIC_URL` | `http://localhost:8080` | Alamat yang dilihat orang luar |
-| `TRUSTED_PROXIES` | 0 | Jumlah proksi di depan layanan |
-| `SLOTS`, `MAX_CONNS` | 64, 12 | Kiriman bersamaan dan koneksi basis data per proses |
-| `GUESTS`, `SIGN_UP` | true | Mode tamu dan pendaftaran |
-| `ALLOW_PRIVATE_TARGETS` | false | Izinkan tujuan di jaringan internal |
+| `DATABASE_URL` | required | A direct connection, because `LISTEN` does not work through PgBouncer. `DATABASE_URL_UNPOOLED` wins if both are set |
+| `MASTER_KEY` | required | 32 random bytes in base64, printed by `sampai key`. At least 16 bytes in hex also work |
+| `PUBLIC_URL` | `http://localhost:8080` | The address others use |
+| `TRUSTED_PROXIES` | 0 | Proxies in front of the service |
+| `SLOTS`, `MAX_CONNS` | 64, 12 | Parallel deliveries and database connections per process |
+| `GUESTS`, `SIGN_UP` | true | Guest workspaces and registration |
+| `FRONT_APP` | none | Id of an app whose GitHub deliveries the front page shows. Private repositories are left out |
+| `KEEP_DAYS` | 14 | Days before messages are deleted |
+| `ALLOW_PRIVATE_TARGETS` | false | Allow endpoints on the internal network |
 
-`sampai serve` menjalankan API saja dan `sampai worker` pengirim saja.
+`sampai serve` runs only the API and `sampai worker` only the sender.
 
-## Rujukan
+## Tests
 
-- [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
-- [SELECT, klausa penguncian](https://www.postgresql.org/docs/17/sql-select.html#SQL-FOR-UPDATE-SHARE), PostgreSQL
-- [Exponential Backoff and Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/), AWS
+`go test ./...` runs the service against a real PostgreSQL. Discord and Telegram are replaced by a local server that gives the answers their documentation describes: rate limits, deleted webhooks, a bot that was removed. GitHub's signature check is tested with the example from GitHub's own documentation. `npm --prefix web test` covers the schedule shown in the dashboard. CI also starts the Docker setup with two workers and sends a message through it.
+
+`UKUR=1 go test -run Throughput -v ./test` measures speed below the HTTP layer. On one 16-thread laptop, with PostgreSQL on the same machine, it stored about 4,000 messages and delivered about 3,000 per second to a local endpoint.
+
+## Known limits
+
+- A message can arrive twice, for example when a worker dies after sending and before recording it. Servers can recognise it by `webhook-id`; chats cannot.
+- Order is not guaranteed once a message has to be retried.
+- The hosted copy runs in a container that sleeps after five idle minutes. An event from GitHub wakes it, but a retry that falls due while it sleeps waits for the next visit or event.
+- Pushes too large to store are shortened to their first commits, with the total kept.
+- There is no email. Addresses are not verified, and a forgotten password cannot be reset.
+- `MASTER_KEY` cannot be changed without entering every token again.
+
+## Monitoring
+
+The hosted copy sends request traces to [Telusur](https://telusur-ivory.vercel.app), where anyone can see them. They contain the method, route pattern, status, duration and query names such as `SELECT messages`, but no IP addresses, message contents or ids. A copy you run yourself sends nothing unless `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set.
+
+## Sources
+
+- GitHub: [validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries), [events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads)
+- Discord: [webhooks](https://discord.com/developers/docs/resources/webhook), [rate limits](https://discord.com/developers/docs/topics/rate-limits)
+- Telegram: [Bot API](https://core.telegram.org/bots/api), [limits](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this)
+- PostgreSQL: [the locking clause](https://www.postgresql.org/docs/17/sql-select.html#SQL-FOR-UPDATE-SHARE)
+- AWS: [exponential backoff and jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)

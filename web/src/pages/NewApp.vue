@@ -48,7 +48,7 @@ async function createTeam() {
     <form v-if="allowed.length" class="label pad" @submit.prevent="create">
       <h2>Aplikasi baru</h2>
       <p class="hint">Satu aplikasi punya tujuan, pesan, dan kunci API sendiri.</p>
-      <label>Nama<input v-model="name" required maxlength="80" placeholder="Toko daring" /></label>
+      <label>Nama<input v-model="name" required maxlength="80" placeholder="Kabar repo" /></label>
       <label v-if="allowed.length > 1">Tim<select v-model="team"><option v-for="t in allowed" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
       <label>Jadwal kirim ulang<select v-model="schedule">
         <option value="standar">Standar: 10 percobaan dalam 3 hari</option>

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { call, get, message, post, type Endpoint, type Receipt, type ReceiverMode } from '../api'
-import { fullTime, modes, ms, num, percent, span, time } from '../format'
+import { fullTime, kinds, modes, ms, num, percent, span, time } from '../format'
 import { useLive, useNow } from '../live'
 import CopyLine from '../parts/CopyLine.vue'
 import EndpointForm from '../parts/EndpointForm.vue'
@@ -41,6 +41,7 @@ async function act(run: () => Promise<unknown>, ok = '') {
 }
 const setMode = (mode: string) => act(() => call('PUT', `${path.value}/receiver`, { mode }))
 const activate = () => act(() => post(`${path.value}/activate`), 'Tujuan aktif. Kiriman yang menunggu langsung diproses.')
+const chat = computed(() => (data.value && data.value.e.kind !== 'webhook' ? kinds[data.value.e.kind] : ''))
 const pause = () => act(() => post(`${path.value}/pause`))
 const show = () => act(async () => (secret.value = (await get<{ secret: string }>(`${path.value}/secret`)).secret))
 const rotate = () => act(async () => {
@@ -56,6 +57,7 @@ async function remove() {
   if (!failure.value) await router.push(`/a/${app}/tujuan`)
   deleting.value = false
 }
+const holdLeft = computed(() => (data.value?.e.hold_until ? (Date.parse(data.value.e.hold_until) - now.value) / 1000 : 0))
 const pauseLeft = computed(() => (data.value?.e.open_until ? (Date.parse(data.value.e.open_until) - now.value) / 1000 : 0))
 </script>
 <template>
@@ -73,7 +75,12 @@ const pauseLeft = computed(() => (data.value?.e.open_until ? (Date.parse(data.va
     <p v-if="failure" class="error gap" role="alert">{{ failure }}</p>
     <p v-if="info" class="ok gap" role="status">{{ info }}</p>
 
-    <section v-if="data.e.status === 'belum'" class="note gap stack">
+    <section v-if="data.e.status === 'belum' && chat" class="note gap stack">
+      <h2>{{ chat }} menolak aksesnya</h2>
+      <p>{{ chat === 'Discord' ? 'Webhook-nya dihapus atau tokennya diganti.' : 'Botnya dikeluarkan, diblokir, atau tokennya diganti.' }} {{ num(data.e.waiting) }} pesan menunggu dan dikirim begitu tersambung lagi.</p>
+      <div v-if="can('pengembang')" class="row"><button class="main" @click="editing = true">Sambungkan lagi</button><button :disabled="busy" @click="activate">Coba akses lama</button></div>
+    </section>
+    <section v-else-if="data.e.status === 'belum'" class="note gap stack">
       <h2>Verifikasi alamat ini</h2>
       <p>Pasang rahasia di bawah ke servermu, lalu jalankan pemeriksaan. Sampai mengirim tantangan yang hanya bisa dijawab oleh pemegang rahasianya. <RouterLink to="/panduan#verifikasi">Cara menjawabnya</RouterLink></p>
       <button v-if="can('pengembang')" class="main" :disabled="busy" @click="activate">{{ busy ? 'Memeriksa…' : 'Periksa sekarang' }}</button>
@@ -84,7 +91,7 @@ const pauseLeft = computed(() => (data.value?.e.open_until ? (Date.parse(data.va
     </section>
     <section v-else-if="data.e.open_until && pauseLeft > 0" class="label pad gap held">
       <h2 class="num">Ditahan {{ span(pauseLeft) }} lagi</h2>
-      <p>Gagal {{ num(data.e.failures) }} kali beruntun. Setelah jeda ini satu pesan dikirim untuk memeriksa servernya. Kalau diterima, {{ num(data.e.waiting) }} kiriman yang menunggu dilanjutkan.</p>
+      <p>Gagal {{ num(data.e.failures) }} kali beruntun. Setelah jeda ini satu pesan dikirim untuk memeriksa tujuannya. Kalau diterima, {{ num(data.e.waiting) }} kiriman yang menunggu dilanjutkan.</p>
       <button v-if="can('pengembang')" class="small" :disabled="busy" @click="activate">Coba sekarang</button>
     </section>
 
@@ -111,16 +118,18 @@ const pauseLeft = computed(() => (data.value?.e.open_until ? (Date.parse(data.va
 
     <section class="label gap facts">
       <dl>
-        <div><dt>Alamat</dt><dd class="wrap">{{ data.e.url }}</dd></div>
+        <div v-if="chat"><dt>{{ chat }}</dt><dd class="wrap">{{ data.e.place || data.e.url }}</dd></div>
+        <div v-else><dt>Alamat</dt><dd class="wrap">{{ data.e.url }}</dd></div>
         <div><dt>Jenis pesan</dt><dd class="wrap">{{ data.e.event_types.join(', ') || 'Semua' }}</dd></div>
-        <div><dt>Kiriman bersamaan</dt><dd class="num">Paling banyak {{ data.e.max_concurrency }}</dd></div>
+        <div v-if="chat"><dt>Kecepatan</dt><dd class="num">Satu per satu, mengikuti batas {{ chat }}<template v-if="holdLeft > 0">. Berikutnya dalam {{ span(holdLeft) }}</template></dd></div>
+        <div v-else><dt>Kiriman bersamaan</dt><dd class="num">Paling banyak {{ data.e.max_concurrency }}</dd></div>
         <div><dt>24 jam terakhir</dt><dd class="num">{{ data.e.attempts ? `${num(data.e.succeeded)} dari ${num(data.e.attempts)} percobaan diterima (${percent(data.e.succeeded, data.e.attempts)})` : 'Belum ada percobaan' }}<template v-if="data.e.p95 !== null">, 95% dijawab dalam {{ ms(data.e.p95) }}</template></dd></div>
         <div><dt>Antrean</dt><dd class="num">{{ num(data.e.waiting) }} menunggu, {{ num(data.e.failed) }} gagal
           <button v-if="data.e.failed && data.e.status !== 'mati' && can('pengembang')" class="small" :disabled="busy" @click="redeliver">Kirim ulang yang gagal</button></dd></div>
       </dl>
     </section>
 
-    <section v-if="can('pengembang')" class="label pad gap stack">
+    <section v-if="can('pengembang') && !chat" class="label pad gap stack">
       <h2>Rahasia penandatanganan</h2>
       <p class="soft">Dipakai servermu untuk memastikan pesan benar dari Sampai. Setiap kali dilihat, tercatat di riwayat tim.</p>
       <CopyLine v-if="secret" :value="secret" label="rahasia" />

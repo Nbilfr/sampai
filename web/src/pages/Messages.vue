@@ -75,7 +75,7 @@ function sent(m: string) {
     <ul v-if="rows.length">
       <li v-for="m in rows" :key="m.id">
         <RouterLink :to="`/a/${id}/pesan/${m.id}`">
-          <span class="type">{{ m.type }}</span>
+          <span class="type">{{ m.title || m.type }}<small v-if="m.title" class="soft">{{ m.type }}</small></span>
           <span class="state">
             <Sticker v-if="m.failed" kind="gagal">{{ num(m.failed) }} gagal</Sticker>
             <Sticker v-if="m.waiting" kind="menunggu">{{ num(m.waiting) }} menunggu</Sticker>
@@ -87,7 +87,7 @@ function sent(m: string) {
         </RouterLink>
       </li>
     </ul>
-    <p v-else class="empty">{{ status || type ? 'Tidak ada pesan yang cocok dengan saringan ini.' : 'Belum ada pesan. Kirim satu dari sini atau lewat API.' }}</p>
+    <p v-else class="empty">{{ status || type ? 'Tidak ada pesan yang cocok dengan saringan ini.' : 'Belum ada pesan. Hubungkan GitHub di halaman Sumber, atau kirim lewat API.' }}</p>
   </div>
   <p v-if="more" class="more"><button @click="loadMore">Muat yang lebih lama</button></p>
   <SendMessage v-if="sending" :app="id" :types="data?.types ?? []" @close="sending = false" @sent="sent" />
@@ -100,6 +100,7 @@ li + li { border-top: 1px solid var(--line); }
 li a { display: grid; grid-template-columns: minmax(0, 1fr) auto 110px 130px; gap: 16px; align-items: center; padding: 10px 20px; text-decoration: none; }
 li a:hover { background: #f3f4f7; }
 .type { font-weight: 650; overflow-wrap: anywhere; }
+.type small { display: block; font-weight: 400; font-size: .88rem; }
 .state { display: flex; gap: 6px; flex-wrap: wrap; justify-content: end; }
 time, .tries { text-align: right; font-size: .92rem; }
 .more { text-align: center; margin-top: 18px; }

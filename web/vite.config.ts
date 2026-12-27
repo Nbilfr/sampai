@@ -7,5 +7,5 @@ export default defineConfig({
   plugins: [vue()],
   // Data URIs would need a looser font-src.
   build: { assetsInlineLimit: 0 },
-  server: { port: 5190, proxy: { '/api': server, '/v1': server, '/uji': server } },
+  server: { port: 5190, proxy: { '/api': server, '/v1': server, '/uji': server, '/github': server } },
 })

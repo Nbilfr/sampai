@@ -10,8 +10,9 @@ export interface Team { id: string; name: string; role: Role; expires_at: string
 export interface User { id: string; email: string | null; name: string }
 export interface Me { user: User | null; teams?: Team[]; guests: boolean; sign_up: boolean; public_url: string }
 
+export type Kind = 'webhook' | 'discord' | 'telegram'
 export interface Endpoint {
-  id: string; url: string; description: string; event_types: string[]; status: EndpointStatus; status_reason: string
+  id: string; kind: Kind; place: string; hold_until: string | null; url: string; description: string; event_types: string[]; status: EndpointStatus; status_reason: string
   max_concurrency: number; failures: number; open_until: string | null; failing_since: string | null
   old_secret_until: string | null; created_at: string; receiver: ReceiverMode | null; receiver_token: string | null
   waiting: number; failed: number; attempts: number; succeeded: number; p95: number | null
@@ -22,17 +23,25 @@ export interface Overview {
   buckets: { endpoint: string; age: number; ok: number; failed: number }[]
 }
 export interface MessageRow {
-  id: string; type: string; created_at: string; total: number; delivered: number; waiting: number; failed: number; attempts: number
+  id: string; type: string; title: string; created_at: string; total: number; delivered: number; waiting: number; failed: number; attempts: number
 }
 export interface Attempt {
   number: number; started_at: string; duration_ms: number; status_code: number | null; error: string; response: string; ok: boolean
 }
 export interface Delivery {
-  id: string; endpoint: string; url: string; endpoint_status: EndpointStatus; open_until: string | null; status: DeliveryStatus
+  id: string; endpoint: string; kind: Kind; url: string; endpoint_status: EndpointStatus; open_until: string | null; hold_until: string | null; status: DeliveryStatus
   attempts: number; step: number; next_at: string; finished_at: string | null; created_at: string; log: Attempt[]
 }
 export interface MessageDetail {
-  id: string; type: string; created_at: string; idempotency_key: string | null; body: unknown; schedule: ScheduleName; deliveries: Delivery[]
+  id: string; type: string; title: string; created_at: string; idempotency_key: string | null; body: unknown; schedule: ScheduleName; deliveries: Delivery[]
+}
+export interface Source {
+  id: string; url: string; last_at: string | null; last_type: string; last_repo: string; rejected_at: string | null; old_secret_until: string | null
+}
+export interface FoundChats { bot: string; chats: { id: string; name: string; type: 'private' | 'group' | 'supergroup' | 'channel' }[] }
+export interface FrontMessage {
+  type: string; title: string; url: string; lines: { code: string; url: string; text: string }[]; created_at: string; schedule: ScheduleName
+  deliveries: { kind: Kind; status: DeliveryStatus; finished_at: string | null; attempts: { at: number; ok: boolean }[] }[]
 }
 export interface Receipt { id: number; webhook_id: string; event_type: string; signature_ok: boolean; repeat: boolean; responded: number; at: string }
 export interface ApiKey { id: string; name: string; hint: string; created_at: string; last_used_at: string | null }
